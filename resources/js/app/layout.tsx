@@ -32,7 +32,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                     storageKey="appearance"
                     disableTransitionOnChange
                 >
-                    <TooltipProvider delayDuration={0}>
+                    <TooltipProvider delay={0}>
                         {children}
                         <Toaster />
                     </TooltipProvider>

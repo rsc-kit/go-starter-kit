@@ -37,13 +37,15 @@ export default function DeleteUser() {
                 </div>
 
                 <Dialog>
-                    <DialogTrigger asChild>
-                        <Button
-                            variant="destructive"
-                            data-test="delete-user-button"
-                        >
-                            Delete account
-                        </Button>
+                    <DialogTrigger
+                        render={
+                            <Button
+                                variant="destructive"
+                                data-test="delete-user-button"
+                            />
+                        }
+                    >
+                        Delete account
                     </DialogTrigger>
                     <DialogContent>
                         <DialogTitle>
@@ -96,29 +98,27 @@ export default function DeleteUser() {
                                     />
 
                                     <DialogFooter className="gap-2">
-                                        <DialogClose asChild>
-                                            <Button
-                                                variant="secondary"
-                                                onClick={() => {
-                                                    reset();
-                                                    clearErrors();
-                                                }}
-                                            >
-                                                Cancel
-                                            </Button>
+                                        <DialogClose
+                                            render={
+                                                <Button
+                                                    variant="secondary"
+                                                    onClick={() => {
+                                                        reset();
+                                                        clearErrors();
+                                                    }}
+                                                />
+                                            }
+                                        >
+                                            Cancel
                                         </DialogClose>
 
                                         <Button
                                             variant="destructive"
                                             disabled={pending}
-                                            asChild
+                                            type="submit"
+                                            data-test="confirm-delete-user-button"
                                         >
-                                            <button
-                                                type="submit"
-                                                data-test="confirm-delete-user-button"
-                                            >
-                                                Delete account
-                                            </button>
+                                            Delete account
                                         </Button>
                                     </DialogFooter>
                                 </>
