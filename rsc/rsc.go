@@ -1,0 +1,147 @@
+// Package rsc is what the pages reach: the functions a server component
+// calls with rpc(), the actions a form submits to, and the guards a
+// middleware.ts names. It is the Laravel kit's app/Rsc, name for name, so
+// the same pages run against either.
+package rsc
+
+import (
+	"context"
+	"net/url"
+	"time"
+
+	rsckit "github.com/rsc-kit/go"
+
+	"github.com/rsc-kit/go-starter-kit/app"
+	"github.com/rsc-kit/go-starter-kit/auth"
+	"github.com/rsc-kit/go-starter-kit/session"
+)
+
+// Register adds everything here to reg.
+func Register(reg *rsckit.Registry) {
+	guards(reg)
+	shared(reg)
+	security(reg)
+	sessions(reg)
+	registration(reg)
+	passwords(reg)
+	verification(reg)
+	twoFactor(reg)
+	passkeys(reg)
+	settings(reg)
+}
+
+// visitor is who is asking, over their session.
+type visitor struct {
+	session *session.Session
+	auth    *auth.Instance[*app.User]
+}
+
+func begin(ctx context.Context) (*visitor, error) {
+	s, err := session.FromCall(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return &visitor{session: s, auth: app.Auth.For(s.Context(), s)}, nil
+}
+
+// user is who is signed in, nil for a guest.
+func (v *visitor) user() (*app.User, error) {
+	u, ok, err := v.auth.User()
+	if !ok {
+		return nil, err
+	}
+
+	return u, err
+}
+
+// signedIn is the visitor and their user, or the refusal a guest gets.
+func signedIn(ctx context.Context) (*visitor, *app.User, error) {
+	v, err := begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	u, err := v.user()
+	if err != nil {
+		return nil, nil, err
+	}
+	if u == nil {
+		return nil, nil, rsckit.Unauthenticated()
+	}
+
+	return v, u, nil
+}
+
+// passwordTimeout is how long a confirmed password lets the visitor into
+// settings that ask for it again: three hours, as Laravel's.
+const passwordTimeout = 3 * time.Hour
+
+func (v *visitor) passwordConfirmed() bool {
+	at := v.session.GetInt64("auth.password_confirmed_at")
+
+	return at > 0 && time.Since(time.Unix(at, 0)) < passwordTimeout
+}
+
+// confirmPassword sends the visitor to confirm their password, and back to
+// where they were after.
+func (v *visitor) confirmPassword(ctx context.Context) error {
+	v.session.Put("url.intended", here(ctx))
+	if err := v.session.Save(); err != nil {
+		return err
+	}
+
+	return rsckit.Redirect("/user/confirm-password")
+}
+
+// intended is where the visitor was going before they were sent to sign in
+// or confirm, or fallback.
+func (v *visitor) intended(fallback string) string {
+	if to := v.session.PopString("url.intended"); to != "" {
+		return to
+	}
+
+	return fallback
+}
+
+// here is the page the call was made from, as a path - where an action that
+// answers "back" sends the visitor.
+func here(ctx context.Context) string {
+	page, ok := rsckit.PageFrom(ctx)
+	if !ok {
+		return "/"
+	}
+
+	u, err := url.Parse(page.URL)
+	if err != nil || u.Path == "" {
+		return "/"
+	}
+
+	return u.RequestURI()
+}
+
+// login signs u in and sends them on.
+func (v *visitor) login(u *app.User, remember bool) error {
+	if err := v.auth.Login(u, auth.LoginOptions{Remember: remember}); err != nil {
+		return err
+	}
+
+	v.session.Put("auth.password_confirmed_at", time.Now().Unix())
+	to := v.intended("/dashboard")
+
+	if err := v.session.Save(); err != nil {
+		return err
+	}
+
+	return rsckit.Redirect(to)
+}
+
+// back flashes status and sends the visitor back to the page they were on.
+func (v *visitor) back(ctx context.Context, status string) error {
+	v.session.Flash(status)
+	if err := v.session.Save(); err != nil {
+		return err
+	}
+
+	return rsckit.Redirect(here(ctx))
+}
