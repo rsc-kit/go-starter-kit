@@ -1,12 +1,10 @@
 import type { Metadata } from "@rsc-kit/core/metadata";
 import { Suspense } from "react";
-import { AppSidebarHeader } from "@/components/app-sidebar-header";
 import type { Props as ManagePasskeysProps } from "@/components/manage-passkeys";
 import ManagePasskeys from "@/components/manage-passkeys";
 import type { Props as ManageTwoFactorProps } from "@/components/manage-two-factor";
 import ManageTwoFactor from "@/components/manage-two-factor";
 import { Skeleton } from "@/components/ui/skeleton";
-import SettingsLayout from "@/layouts/settings/layout";
 import { PasswordForm } from "./password-form";
 
 export const name = "security.edit";
@@ -18,25 +16,19 @@ type Settings = ManagePasskeysProps & ManageTwoFactorProps;
 // The password form is the same for everyone and is stored at build; the
 // visitor's two-factor state and passkeys wait on the backend.
 export default async function Security() {
-    const { passwordRules } = await rpc<{ passwordRules: string }>("Shared.auth");
+    const { passwordRules } = await rpc<{ passwordRules: string }>(
+        "Shared.auth",
+    );
 
     return (
         <>
-            <AppSidebarHeader
-                breadcrumbs={[
-                    { title: "Security settings", href: "/settings/security" },
-                ]}
-            />
+            <h1 className="sr-only">Security settings</h1>
 
-            <SettingsLayout>
-                <h1 className="sr-only">Security settings</h1>
+            <PasswordForm passwordRules={passwordRules} />
 
-                <PasswordForm passwordRules={passwordRules} />
-
-                <Suspense fallback={<SectionSkeleton />}>
-                    <SignedInSecurity />
-                </Suspense>
-            </SettingsLayout>
+            <Suspense fallback={<SectionSkeleton />}>
+                <SignedInSecurity />
+            </Suspense>
         </>
     );
 }

@@ -1,9 +1,7 @@
 import type { Metadata } from "@rsc-kit/core/metadata";
 import { Suspense } from "react";
-import { AppSidebarHeader } from "@/components/app-sidebar-header";
 import DeleteUser from "@/components/delete-user";
 import { Skeleton } from "@/components/ui/skeleton";
-import SettingsLayout from "@/layouts/settings/layout";
 import type { User } from "@/types";
 import { ProfileForm } from "./profile-form";
 
@@ -16,21 +14,13 @@ export const metadata: Metadata = { title: "Profile settings" };
 export default function Profile() {
     return (
         <>
-            <AppSidebarHeader
-                breadcrumbs={[
-                    { title: "Profile settings", href: "/settings/profile" },
-                ]}
-            />
+            <h1 className="sr-only">Profile settings</h1>
 
-            <SettingsLayout>
-                <h1 className="sr-only">Profile settings</h1>
+            <Suspense fallback={<ProfileFormSkeleton />}>
+                <SignedInProfile />
+            </Suspense>
 
-                <Suspense fallback={<ProfileFormSkeleton />}>
-                    <SignedInProfile />
-                </Suspense>
-
-                <DeleteUser />
-            </SettingsLayout>
+            <DeleteUser />
         </>
     );
 }
