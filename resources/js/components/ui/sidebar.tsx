@@ -62,6 +62,11 @@ function useSidebar() {
   return context
 }
 
+// The sidebar if there is one: null in the header layout, which has none.
+function useOptionalSidebar() {
+  return React.useContext(SidebarContext)
+}
+
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -741,4 +746,5 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  useOptionalSidebar,
 }
