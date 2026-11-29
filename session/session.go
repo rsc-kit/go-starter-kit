@@ -95,8 +95,12 @@ func (s *Session) Flash(status string)          { s.Put("status", status) }
 // Save writes what changed and, in a host call, puts the cookie on the
 // page's response. An action saves; a page's read uses Persist, since a
 // read batched with others has no response of its own to put a cookie on.
+//
+// Neither writes during a prefetch: a page the visitor has not opened. The
+// sign-in guard on a settings link, prefetched just after logout, remembered
+// it as where they were going, and the next sign-in landed there.
 func (s *Session) Save() error {
-	if !s.call {
+	if !s.call || rsckit.Prefetching(s.ctx) {
 		return nil
 	}
 
@@ -125,7 +129,7 @@ func (s *Session) Save() error {
 // Persist writes what changed without a cookie - for a page's read, which
 // cannot set one. A session the visitor has no cookie for is not written.
 func (s *Session) Persist() error {
-	if !s.call || Manager.Status(s.ctx) != scs.Modified || Manager.Token(s.ctx) == "" {
+	if !s.call || rsckit.Prefetching(s.ctx) || Manager.Status(s.ctx) != scs.Modified || Manager.Token(s.ctx) == "" {
 		return nil
 	}
 
