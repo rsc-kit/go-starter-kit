@@ -2,8 +2,6 @@ import "../../css/app.css";
 import type { Metadata } from "@rsc-kit/core/metadata";
 import type { ReactNode } from "react";
 import { ThemeProvider } from "@/components/theme-provider";
-import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
 
 const appName = import.meta.env.VITE_APP_NAME || "rsc-kit";
 
@@ -18,6 +16,10 @@ export const metadata: Metadata = {
     },
 };
 
+// Only what every page needs. Tooltips are the app shell's and toasts the
+// settings pages', and each is provided there: here they were in the
+// welcome and sign-in pages' JavaScript, which show neither.
+//
 // The appearance is the browser's to remember: next-themes writes it to
 // localStorage and sets the class before the first paint, so no page has to
 // read a cookie for it and every page that reads nothing else is stored.
@@ -32,10 +34,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                     storageKey="appearance"
                     disableTransitionOnChange
                 >
-                    <TooltipProvider delay={0}>
-                        {children}
-                        <Toaster />
-                    </TooltipProvider>
+                    {children}
                 </ThemeProvider>
             </body>
         </html>
