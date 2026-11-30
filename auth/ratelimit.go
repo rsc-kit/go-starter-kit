@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -26,6 +27,8 @@ type RateLimitStore interface {
 	// Increment adds one to key's count, starting a window of length
 	// window if none is open, and returns the count and when it resets.
 	Increment(key string, window time.Duration) (count int, resetAt time.Time)
+	// Attempts is key's count in its open window, without adding to it.
+	Attempts(key string) int
 	Reset(key string)
 }
 
@@ -36,6 +39,12 @@ func (l RateLimiter) Attempt(key string) RateLimitResult {
 	count, reset := l.store().Increment(key, l.Window)
 
 	return RateLimitResult{Allowed: count <= l.MaxAttempts, Remaining: max(l.MaxAttempts-count, 0), ResetAt: reset}
+}
+
+// TooMany reports key at its limit already, counting nothing - for a limit
+// that counts only the attempts that failed.
+func (l RateLimiter) TooMany(key string) bool {
+	return l.store().Attempts(key) >= l.MaxAttempts
 }
 
 // Reset forgets key's attempts - after a login that succeeded.
@@ -52,12 +61,21 @@ func (l RateLimiter) store() RateLimitStore {
 }
 
 // MemoryRateLimitStore is a RateLimitStore in this process's memory.
+//
+// It holds at most capacity windows. A full store lets the expired ones go
+// and, when every one it holds is still counting, refuses a key it has not
+// seen rather than forget one it has: making one up is free, and a flood of
+// them evicting the oldest erased the count of whoever was being limited.
+// An attempt under a key that is refused counts as one too many.
 type MemoryRateLimitStore struct {
-	mu      sync.Mutex
-	windows map[string]*rateWindow
-	// pruneAt is how many windows the map holds before the expired ones are
-	// looked for again.
-	pruneAt int
+	mu       sync.Mutex
+	windows  map[string]*rateWindow
+	capacity int
+	// scanAfter is when a full store next looks for expired windows: none
+	// can expire before the earliest reset the last scan saw, and the scan
+	// holds the lock every limiter waits on, so it runs at most once a
+	// second however many new keys arrive meanwhile.
+	scanAfter time.Time
 }
 
 type rateWindow struct {
@@ -65,13 +83,12 @@ type rateWindow struct {
 	reset time.Time
 }
 
-// pruneFloor is how many windows a store holds before it looks for any that
-// expired.
-const pruneFloor = 10000
+// rateLimitCapacity is how many windows a store holds: a few megabytes.
+const rateLimitCapacity = 100_000
 
 // NewMemoryRateLimitStore is an empty store.
 func NewMemoryRateLimitStore() *MemoryRateLimitStore {
-	return &MemoryRateLimitStore{windows: map[string]*rateWindow{}, pruneAt: pruneFloor}
+	return &MemoryRateLimitStore{windows: map[string]*rateWindow{}, capacity: rateLimitCapacity}
 }
 
 func (m *MemoryRateLimitStore) Increment(key string, window time.Duration) (int, time.Time) {
@@ -80,28 +97,58 @@ func (m *MemoryRateLimitStore) Increment(key string, window time.Duration) (int,
 
 	now := time.Now()
 
-	// Expired windows go as others are counted, so the map does not grow
-	// with every address that ever tried. Not on every count once it is
-	// large: the scan holds the lock every limiter waits on, and a flood of
-	// made-up keys had each attempt walk all of them. The next scan waits
-	// until the map has doubled past what this one left.
-	if len(m.windows) >= max(m.pruneAt, pruneFloor) {
-		for k, w := range m.windows {
-			if now.After(w.reset) {
-				delete(m.windows, k)
-			}
+	if w, ok := m.windows[key]; ok {
+		if now.After(w.reset) {
+			*w = rateWindow{reset: now.Add(window)}
 		}
-		m.pruneAt = max(pruneFloor, 2*len(m.windows))
+		w.count++
+
+		return w.count, w.reset
 	}
 
-	w, ok := m.windows[key]
-	if !ok || now.After(w.reset) {
-		w = &rateWindow{reset: now.Add(window)}
-		m.windows[key] = w
+	if len(m.windows) >= m.capacity {
+		if !now.Before(m.scanAfter) {
+			m.prune(now)
+		}
+		if len(m.windows) >= m.capacity {
+			return math.MaxInt, m.scanAfter
+		}
 	}
-	w.count++
+
+	w := &rateWindow{count: 1, reset: now.Add(window)}
+	m.windows[key] = w
 
 	return w.count, w.reset
+}
+
+// prune lets the expired windows go, and puts the next scan at the earliest
+// reset left - but no sooner than a second from now.
+func (m *MemoryRateLimitStore) prune(now time.Time) {
+	next := now.Add(time.Second)
+	earliest := time.Time{}
+	for k, w := range m.windows {
+		if now.After(w.reset) {
+			delete(m.windows, k)
+		} else if earliest.IsZero() || w.reset.Before(earliest) {
+			earliest = w.reset
+		}
+	}
+
+	if earliest.After(next) {
+		next = earliest
+	}
+	m.scanAfter = next
+}
+
+func (m *MemoryRateLimitStore) Attempts(key string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if w, ok := m.windows[key]; ok && !time.Now().After(w.reset) {
+		return w.count
+	}
+
+	return 0
 }
 
 func (m *MemoryRateLimitStore) Reset(key string) {

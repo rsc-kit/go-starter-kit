@@ -155,31 +155,69 @@ func TestRateLimiter(t *testing.T) {
 	}
 }
 
-func TestRateLimitStoreLooksForExpiredWindowsOnlyAsItDoubles(t *testing.T) {
+func TestAFullRateLimitStoreRefusesNewKeysRatherThanForgetLiveOnes(t *testing.T) {
 	m := NewMemoryRateLimitStore()
+	m.capacity = 100
+	l := RateLimiter{MaxAttempts: 5, Window: time.Minute, Store: m}
 
-	// A flood of keys nobody will use again, all still counting.
-	for i := range pruneFloor {
-		m.Increment("live:"+strconv.Itoa(i), time.Minute)
+	// Someone being limited, then a flood of keys nobody will use again.
+	for range 5 {
+		l.Attempt("victim")
+	}
+	for i := range m.capacity {
+		l.Attempt("made-up:" + strconv.Itoa(i))
 	}
 
-	m.Increment("one-more", time.Minute)
-	if m.pruneAt < 2*pruneFloor {
-		t.Fatalf("the next scan is at %d windows, with %d held: every count would scan", m.pruneAt, len(m.windows))
+	if len(m.windows) != m.capacity {
+		t.Fatalf("%d windows held, past a capacity of %d", len(m.windows), m.capacity)
+	}
+	if r := l.Attempt("victim"); r.Allowed {
+		t.Fatal("the flood erased the count of the one being limited")
+	}
+	if r := l.Attempt("newcomer"); r.Allowed || r.Remaining != 0 {
+		t.Fatalf("a new key in a full store of live windows: %+v", r)
 	}
 
-	// Expired ones are still let go, at the scan after.
-	for i := range pruneFloor {
+	// A full store does not scan for every new key: the next scan waits for
+	// the earliest window to end.
+	if !m.scanAfter.After(time.Now()) {
+		t.Fatalf("next scan at %s: every new key would walk the whole map", m.scanAfter)
+	}
+}
+
+func TestAFullRateLimitStoreLetsExpiredWindowsGoFirst(t *testing.T) {
+	m := NewMemoryRateLimitStore()
+	m.capacity = 100
+
+	m.Increment("live", time.Minute)
+	for i := range m.capacity - 1 {
 		m.Increment("gone:"+strconv.Itoa(i), time.Nanosecond)
 	}
 	time.Sleep(time.Millisecond)
-	m.Increment("last", time.Minute)
 
-	if len(m.windows) > pruneFloor+3 {
+	if count, _ := m.Increment("newcomer", time.Minute); count != 1 {
+		t.Fatalf("a new key with expired windows to spare: count %d", count)
+	}
+	if len(m.windows) != 2 {
 		t.Fatalf("%d windows held: the expired ones stayed", len(m.windows))
 	}
-	if count, _ := m.Increment("live:0", time.Minute); count != 2 {
-		t.Fatalf("a live window was dropped: count %d", count)
+	if m.Attempts("live") != 1 {
+		t.Fatal("a live window was dropped")
+	}
+}
+
+func TestTooManyCountsNothing(t *testing.T) {
+	l := RateLimiter{MaxAttempts: 2, Window: time.Minute, Store: NewMemoryRateLimitStore()}
+	for range 5 {
+		if l.TooMany("k") {
+			t.Fatal("looking counted")
+		}
+	}
+
+	l.Attempt("k")
+	l.Attempt("k")
+	if !l.TooMany("k") {
+		t.Fatal("two attempts of two are not at the limit")
 	}
 }
 
