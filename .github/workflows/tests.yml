@@ -30,7 +30,7 @@ jobs:
           node-version: '22'
 
       - name: Setup Application
-        run: npm install && npm run setup
+        run: npm ci && npm run setup
 
       - name: Go
         run: |
@@ -100,7 +100,7 @@ jobs:
           node-version: '24'
 
       - name: Setup Application
-        run: npm install && npm run setup && go build -o server .
+        run: npm ci && npm run setup && go build -o server .
 
       - name: Install Playwright
         working-directory: laravel-starter-kit/e2e

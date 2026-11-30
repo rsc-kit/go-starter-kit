@@ -14,9 +14,8 @@ rsc-host.json
 dist
 *.bun-build
 
-# Not shipped: each app resolves for the Node it runs.
+# The kit runs on npm, and ships its lockfile; a bun one would be a second answer.
 /bun.lock
-/package-lock.json
 
 /.idea
 /.vscode
