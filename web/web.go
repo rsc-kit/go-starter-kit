@@ -223,7 +223,7 @@ func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 	}
 	app.Stamp(s, u)
 
-	answer(w, map[string]string{"redirect": intended(s, "/dashboard")})
+	answer(w, map[string]string{"redirect": app.Intended(s, "/dashboard")})
 }
 
 func (p *passkeys) confirmOptions(w http.ResponseWriter, r *http.Request) {
@@ -288,7 +288,7 @@ func (p *passkeys) confirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.Put("auth.password_confirmed_at", time.Now().Unix())
-	answer(w, map[string]string{"redirect": intended(s, "/dashboard")})
+	answer(w, map[string]string{"redirect": app.Intended(s, "/dashboard")})
 }
 
 func (p *passkeys) assertion(w http.ResponseWriter, r *http.Request, s *session.Session) (*protocol.ParsedCredentialAssertionData, *webauthn.SessionData, bool) {
@@ -408,14 +408,6 @@ func ceremony(w http.ResponseWriter, s *session.Session) (*webauthn.SessionData,
 	}
 
 	return &data, true
-}
-
-func intended(s *session.Session, fallback string) string {
-	if to := s.PopString("url.intended"); to != "" {
-		return to
-	}
-
-	return fallback
 }
 
 // clientIP is the visitor's address. These routes are reached through the

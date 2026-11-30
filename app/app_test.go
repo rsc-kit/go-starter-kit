@@ -88,3 +88,33 @@ func TestEnablingTwoFactorAgainLeavesAConfirmedOneAsItIs(t *testing.T) {
 		t.Fatalf("enabled %v, secret kept %v", u.TwoFactorEnabled, after == secret)
 	}
 }
+
+type popped map[string]string
+
+func (p popped) PopString(key string) string {
+	v := p[key]
+	delete(p, key)
+
+	return v
+}
+
+func TestTheIntendedRedirectStaysOnThisSite(t *testing.T) {
+	for to, want := range map[string]string{
+		"/settings/profile":           "/settings/profile",
+		"/settings?tab=passkeys#list": "/settings?tab=passkeys#list",
+		"/":                           "/",
+		"":                            "/dashboard",
+		"//evil.com":                  "/dashboard",
+		"//evil.com/settings":         "/dashboard",
+		`/\evil.com`:                  "/dashboard",
+		"/\t/evil.com":                "/dashboard",
+		"/\n/evil.com":                "/dashboard",
+		"https://evil.com/":           "/dashboard",
+		"javascript:alert(1)":         "/dashboard",
+		"evil.com":                    "/dashboard",
+	} {
+		if got := Intended(popped{"url.intended": to}, "/dashboard"); got != want {
+			t.Errorf("intended %q: %q, want %q", to, got, want)
+		}
+	}
+}

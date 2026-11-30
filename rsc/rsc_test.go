@@ -283,3 +283,35 @@ func TestDeletingTheAccountIsLimited(t *testing.T) {
 		t.Fatalf("the account is gone: %v", err)
 	}
 }
+
+func TestSigningInGoesWhereTheVisitorWasOnlyOnThisSite(t *testing.T) {
+	h := kit(t)
+	ctx := context.Background()
+
+	u, err := app.CreateUser(ctx, "Ada", "ada-"+auth.GenerateToken(4)+"@example.com", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for intended, want := range map[string]string{
+		"/settings/profile": "/settings/profile",
+		"//evil.com":        "/dashboard",
+		`/\evil.com`:        "/dashboard",
+		"https://evil.com":  "/dashboard",
+	} {
+		loaded, err := session.Manager.Load(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		session.Manager.Put(loaded, "url.intended", intended)
+		token, _, err := session.Manager.Commit(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		v := &browser{t: t, kit: h, ip: "203.0.113.50", cookie: &http.Cookie{Name: session.CookieName, Value: token}}
+		if a := v.action("Session.store", "/login", map[string]string{"email": u.Email, "password": password}); a.Redirect != want {
+			t.Errorf("intended %q: redirected to %q, want %q", intended, a.Redirect, want)
+		}
+	}
+}

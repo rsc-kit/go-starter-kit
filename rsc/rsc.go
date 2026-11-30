@@ -95,13 +95,9 @@ func (v *visitor) confirmPassword(ctx context.Context) error {
 }
 
 // intended is where the visitor was going before they were sent to sign in
-// or confirm, or fallback.
+// or confirm, or fallback when that is not a path on this site.
 func (v *visitor) intended(fallback string) string {
-	if to := v.session.PopString("url.intended"); to != "" {
-		return to
-	}
-
-	return fallback
+	return app.Intended(v.session, fallback)
 }
 
 // here is the page the call was made from, as a path - where an action that
@@ -113,7 +109,7 @@ func here(ctx context.Context) string {
 	}
 
 	u, err := url.Parse(page.URL)
-	if err != nil || u.Path == "" {
+	if err != nil || u.Path == "" || !app.LocalPath(u.RequestURI()) {
 		return "/"
 	}
 

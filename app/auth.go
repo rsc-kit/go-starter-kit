@@ -142,3 +142,35 @@ func VerifyEmail(ctx context.Context, u *User, token string) (bool, error) {
 
 	return true, u.MarkEmailVerified(ctx)
 }
+
+// Intended is where the visitor was going before they were sent to sign in
+// or confirm their password, or fallback - and fallback too when what was
+// kept is not a path on this site. A post-login redirect is where an open
+// redirect hides: //evil.com and /\evil.com both start with a slash, and a
+// browser reads both as another host.
+func Intended(s interface{ PopString(string) string }, fallback string) string {
+	if to := s.PopString("url.intended"); LocalPath(to) {
+		return to
+	}
+
+	return fallback
+}
+
+// LocalPath reports a path on this site: one slash, then not another or a
+// backslash, no scheme or host, and nothing a browser strips before reading
+// it (a tab or newline turns "/\t/evil.com" into "//evil.com").
+func LocalPath(to string) bool {
+	if len(to) == 0 || to[0] != '/' {
+		return false
+	}
+	if len(to) > 1 && (to[1] == '/' || to[1] == '\\') {
+		return false
+	}
+	if strings.ContainsFunc(to, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return false
+	}
+
+	u, err := url.Parse(to)
+
+	return err == nil && u.Scheme == "" && u.Host == "" && u.User == nil
+}
