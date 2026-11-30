@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	rsckit "github.com/rsc-kit/go"
@@ -50,8 +51,11 @@ func sessions(reg *rsckit.Registry) {
 
 		if u == nil || !u.CheckPassword(in.Password) {
 			if u == nil {
-				// As long as a wrong password takes.
-				app.Hash.Verify(in.Password, "")
+				// As long as a wrong password takes: against a real hash.
+				// An empty one is refused before any work is done, and the
+				// answer came back a few hundred thousand times sooner
+				// for an address with no account.
+				app.Hash.Verify(in.Password, noAccountHash())
 			}
 
 			return rsckit.InvalidField("email", "These credentials do not match our records.")
@@ -172,4 +176,17 @@ func throttled(limiter auth.RateLimiter, key, field, message string) error {
 	}
 
 	return rsckit.InvalidField(field, fmt.Sprintf(message, max(1, int(time.Until(result.ResetAt).Seconds()+0.5))))
+}
+
+var (
+	noAccount     string
+	noAccountOnce sync.Once
+)
+
+// noAccountHash is a hash of nothing in particular at the kit's cost, made
+// the first time an email has no account.
+func noAccountHash() string {
+	noAccountOnce.Do(func() { noAccount, _ = app.Hash.Make(auth.GenerateToken(16)) })
+
+	return noAccount
 }

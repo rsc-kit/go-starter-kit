@@ -4,14 +4,13 @@ package app
 
 import (
 	"cmp"
+	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"errors"
 	"net/url"
 	"os"
 	"strings"
-
-	"github.com/rsc-kit/go-starter-kit/auth"
 )
 
 var (
@@ -49,7 +48,12 @@ func Configure(db *sql.DB) error {
 
 // NewKey is a value for APP_KEY.
 func NewKey() string {
-	return "base64:" + base64.StdEncoding.EncodeToString([]byte(auth.GenerateToken(16)))
+	// Thirty-two bytes of it: GenerateToken answers in hex, and its
+	// thirty-two characters were a 128-bit key in a 256-bit slot.
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+
+	return "base64:" + base64.StdEncoding.EncodeToString(key)
 }
 
 // Secure reports whether the app is served over https, which its cookies

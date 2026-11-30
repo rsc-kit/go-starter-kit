@@ -142,6 +142,11 @@ func passwords(reg *rsckit.Registry) {
 			return err
 		}
 
+		// A session someone else is holding is not a place to guess from.
+		if err := throttled(app.SensitiveLimit, "confirm:"+u.Key(), "password", "Too many attempts. Please try again in %d seconds."); err != nil {
+			return err
+		}
+
 		if !u.CheckPassword(in.Password) {
 			return rsckit.InvalidField("password", "The provided password was incorrect.")
 		}

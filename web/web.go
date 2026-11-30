@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -64,6 +65,14 @@ func (p *passkeys) registerOptions(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
 	u, ok := signedIn(w, r, s)
 	if !ok {
+		return
+	}
+
+	// A passkey is a way in that outlives the password: whoever adds one
+	// gave the password in the last three hours, as the page that offers
+	// it asks. The page is not the only thing that can post here.
+	if at := s.GetInt64("auth.password_confirmed_at"); at <= 0 || time.Since(time.Unix(at, 0)) >= 3*time.Hour {
+		refuse(w, http.StatusForbidden, "Confirm your password to add a passkey.")
 		return
 	}
 
@@ -153,7 +162,12 @@ func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
 
-	if !app.PasskeyLimit.Attempt("passkey-login:" + clientIP(r)).Allowed {
+	// Only by an address that is somebody's. Through the renderer every
+	// visitor arrives from loopback with no forwarded address, and one
+	// bucket for all of them let ten junk posts a minute sign nobody in.
+	// What is being limited is work, not guesses: an assertion is a
+	// signature over this session's challenge.
+	if ip := clientIP(r); !shared(ip) && !app.PasskeyLimit.Attempt("passkey-login:"+ip).Allowed {
 		refuse(w, http.StatusTooManyRequests, "Too many attempts. Please try again in a minute.")
 		return
 	}
@@ -369,6 +383,14 @@ func clientIP(r *http.Request) string {
 	}
 
 	return host
+}
+
+// shared reports whether an address is the renderer's own rather than a
+// visitor's: loopback, or none at all.
+func shared(address string) bool {
+	ip := net.ParseIP(strings.Trim(address, "[]"))
+
+	return ip == nil || ip.IsLoopback()
 }
 
 func answer(w http.ResponseWriter, body any) {

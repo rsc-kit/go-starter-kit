@@ -193,6 +193,13 @@ var totp = auth.TOTP{}
 // EnableTwoFactor gives the user a new secret and recovery codes, not yet
 // confirmed: until a code from the app is given, signing in asks for none.
 func (u *User) EnableTwoFactor(ctx context.Context) error {
+	// On already: asked again - a double submit, a replayed action - this
+	// wrote a new secret and unconfirmed it, and the next sign-in asked for
+	// no code. Turning it off is its own action.
+	if u.TwoFactorEnabled {
+		return nil
+	}
+
 	secret, err := auth.Encrypt(totp.GenerateSecret(), Key)
 	if err != nil {
 		return err

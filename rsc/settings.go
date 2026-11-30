@@ -66,6 +66,10 @@ func settings(reg *rsckit.Registry) {
 			return err
 		}
 
+		if err := throttled(app.SensitiveLimit, "delete:"+u.Key(), "password", "Too many attempts. Please try again in %d seconds."); err != nil {
+			return err
+		}
+
 		if !u.CheckPassword(in.Password) {
 			return rsckit.InvalidField("password", "The password is incorrect.")
 		}
