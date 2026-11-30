@@ -177,6 +177,18 @@ func (u *User) exec(ctx context.Context, query string, args ...any) error {
 	return err
 }
 
+// changed runs an update and says whether it changed a row.
+func (u *User) changed(ctx context.Context, query string, args ...any) (bool, error) {
+	result, err := DB.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+
+	rows, err := result.RowsAffected()
+
+	return rows > 0, err
+}
+
 func unixOrNil(t *time.Time) any {
 	if t == nil {
 		return nil
@@ -252,9 +264,14 @@ func (u *User) VerifyTwoFactorCode(ctx context.Context, code string) (bool, erro
 		return false, nil
 	}
 
-	u.twoFactorLastUsed = counter
+	// Only forward: of two requests with one code, the second finds the
+	// counter already there and is refused.
+	spent, err := u.changed(ctx, `UPDATE users SET two_factor_last_used = ? WHERE id = ? AND (two_factor_last_used IS NULL OR two_factor_last_used < ?)`, counter, u.ID, counter)
+	if spent {
+		u.twoFactorLastUsed = counter
+	}
 
-	return true, u.exec(ctx, `UPDATE users SET two_factor_last_used = ? WHERE id = ?`, counter, u.ID)
+	return spent, err
 }
 
 // ConfirmTwoFactor turns two-factor authentication on, once the app showed
@@ -311,7 +328,19 @@ func (u *User) UseRecoveryCode(ctx context.Context, code string) (bool, error) {
 		return false, nil
 	}
 
-	return true, u.saveCodes(ctx, append(result.Remaining, auth.GenerateRecoveryCodes(1)...))
+	sealed, err := encryptCodes(append(result.Remaining, auth.GenerateRecoveryCodes(1)...))
+	if err != nil {
+		return false, err
+	}
+
+	// Only over the codes that were read: two requests with one code both
+	// found it unspent, and the second changes nothing and is refused.
+	spent, err := u.changed(ctx, `UPDATE users SET two_factor_recovery_codes = ? WHERE id = ? AND two_factor_recovery_codes = ?`, sealed, u.ID, u.twoFactorCodes)
+	if spent {
+		u.twoFactorCodes = sealed
+	}
+
+	return spent, err
 }
 
 func (u *User) saveCodes(ctx context.Context, codes []string) error {
