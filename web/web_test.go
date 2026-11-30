@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,16 +150,18 @@ func sessionCookie(r reply) *http.Cookie {
 func TestClientIPBelievesAForwardedAddressOnlyFromLoopback(t *testing.T) {
 	for _, c := range []struct {
 		peer, forwarded, want string
+		known                 bool
 	}{
 		// The renderer, passing on what its own proxy wrote.
-		{"127.0.0.1:4000", "203.0.113.7", "203.0.113.7"},
-		{"[::1]:4000", "203.0.113.7, 10.0.0.1", "203.0.113.7"},
-		// The renderer with nothing in front of it.
-		{"127.0.0.1:4000", "", "127.0.0.1"},
-		{"127.0.0.1:4000", "not an address", "127.0.0.1"},
+		{"127.0.0.1:4000", "203.0.113.7", "203.0.113.7", true},
+		{"[::1]:4000", "203.0.113.7, 10.0.0.1", "203.0.113.7", true},
+		// The renderer with nothing in front of it: the visitor's address
+		// is not known.
+		{"127.0.0.1:4000", "", "127.0.0.1", false},
+		{"127.0.0.1:4000", "not an address", "127.0.0.1", false},
 		// Anyone else chooses the header, and is not believed.
-		{"198.51.100.9:4000", "203.0.113.7", "198.51.100.9"},
-		{"[2001:db8::1]:4000", "203.0.113.7", "2001:db8::1"},
+		{"198.51.100.9:4000", "203.0.113.7", "198.51.100.9", true},
+		{"[2001:db8::1]:4000", "203.0.113.7", "2001:db8::1", true},
 	} {
 		r := httptest.NewRequest("POST", "/passkeys/login", nil)
 		r.RemoteAddr = c.peer
@@ -166,8 +169,8 @@ func TestClientIPBelievesAForwardedAddressOnlyFromLoopback(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", c.forwarded)
 		}
 
-		if got := clientIP(r); got != c.want {
-			t.Errorf("peer %s forwarding %q: %s, want %s", c.peer, c.forwarded, got, c.want)
+		if got, known := clientIP(r); got != c.want || known != c.known {
+			t.Errorf("peer %s forwarding %q: %s (known %v), want %s (known %v)", c.peer, c.forwarded, got, known, c.want, c.known)
 		}
 	}
 }
@@ -198,34 +201,64 @@ func TestAPasskeyIsAddedOnlyWithThePasswordConfirmed(t *testing.T) {
 	}
 }
 
-func TestAGuestsPasskeyChallengeLeavesNoLongSession(t *testing.T) {
+func TestAGuestsPasskeyChallengeWritesNoSession(t *testing.T) {
 	h := kit(t)
 
-	before := time.Now()
-	r := ask(t, h, "GET", "/passkeys/login/options", nil, "")
-	if r.status != http.StatusOK || sessionCookie(r) == nil {
-		t.Fatalf("%d, cookie %v", r.status, sessionCookie(r))
+	for range 3 {
+		r := ask(t, h, "GET", "/passkeys/login/options", nil, "")
+		if r.status != http.StatusOK || cookieNamed(r, loginCookieName) == nil {
+			t.Fatalf("%d, challenge cookie %v", r.status, cookieNamed(r, loginCookieName))
+		}
+		if c := sessionCookie(r); c != nil {
+			t.Fatalf("asking for a challenge started a session: %v", c)
+		}
+		if c := cookieNamed(r, loginCookieName); c.MaxAge != int(ceremonyTimeout/time.Second) || !c.HttpOnly || c.Path != "/passkeys/login" {
+			t.Fatalf("challenge cookie %+v", c)
+		}
 	}
 
-	var expiry int64
-	if err := app.DB.QueryRow(`SELECT expiry FROM sessions WHERE token = ?`, sessionCookie(r).Value).Scan(&expiry); err != nil {
+	var rows int
+	if err := app.DB.QueryRow(`SELECT count(*) FROM sessions`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if got := time.Unix(expiry, 0).Sub(before); got > ceremonyTimeout+time.Second {
-		t.Fatalf("the session a guest's challenge made lasts %s", got)
+	if rows != 0 {
+		t.Fatalf("%d session rows for three guests' challenges", rows)
+	}
+}
+
+func TestAChallengeCookieThisAppDidNotSignIsRefused(t *testing.T) {
+	h := kit(t)
+	a := passkeyFor(t, someone(t), 5)
+	a.counter = 6
+
+	begun := ask(t, h, "GET", "/passkeys/login/options", nil, "")
+
+	var options struct {
+		Challenge string `json:"challenge"`
+	}
+	_ = json.Unmarshal(begun.body["options"], &options)
+
+	// The same challenge, with a signature of someone else's making.
+	forged := *cookieNamed(begun, loginCookieName)
+	payload, _, _ := strings.Cut(forged.Value, ".")
+	forged.Value = payload + "." + auth.SignData(loginPurpose+payload, []byte("not the app key"))
+
+	for name, c := range map[string]*http.Cookie{"forged": &forged, "none": nil} {
+		r := ask(t, h, "POST", "/passkeys/login", map[string]any{"credential": a.answer(t, options.Challenge)}, "", c)
+		if r.status != http.StatusUnprocessableEntity || r.message() != "The passkey request expired. Please try again." {
+			t.Fatalf("%s: %d %q", name, r.status, r.message())
+		}
+	}
+}
+
+func cookieNamed(r reply, name string) *http.Cookie {
+	for _, c := range r.cookies {
+		if c.Name == name {
+			return c
+		}
 	}
 
-	// Someone already signed in keeps the session they had.
-	cookie := signedInCookie(t, someone(t), time.Time{})
-	if r := ask(t, h, "GET", "/passkeys/login/options", nil, "", cookie); r.status != http.StatusOK {
-		t.Fatal(r.status)
-	}
-	if err := app.DB.QueryRow(`SELECT expiry FROM sessions WHERE token = ?`, cookie.Value).Scan(&expiry); err != nil {
-		t.Fatal(err)
-	}
-	if time.Unix(expiry, 0).Sub(before) < 24*time.Hour {
-		t.Fatal("asking for a challenge cut a signed-in session short")
-	}
+	return nil
 }
 
 // authenticator is a passkey as a device holds it: the key, and a counter.
@@ -317,7 +350,7 @@ func (a *authenticator) signIn(t *testing.T, h http.Handler, from string) reply 
 		t.Fatalf("no challenge: %d %v", begun.status, err)
 	}
 
-	return ask(t, h, "POST", "/passkeys/login", map[string]any{"credential": a.answer(t, options.Challenge)}, from, sessionCookie(begun))
+	return ask(t, h, "POST", "/passkeys/login", map[string]any{"credential": a.answer(t, options.Challenge)}, from, cookieNamed(begun, loginCookieName))
 }
 
 func TestAPasskeySignsInAndItsCounterMovesOn(t *testing.T) {
@@ -384,6 +417,57 @@ func TestPasskeyLoginIsLimitedByThePasskeyAndTheAddress(t *testing.T) {
 	}
 	if r := other.signIn(t, h, "203.0.113.30"); r.status != http.StatusUnprocessableEntity {
 		t.Fatalf("another passkey from there: %d", r.status)
+	}
+}
+
+func TestOnlyAFailedPasskeyAnswerCounts(t *testing.T) {
+	h := kit(t)
+	a := passkeyFor(t, someone(t), 5)
+
+	// Signing in is not trying: more than the limit in a minute, each one
+	// good, from one place.
+	for i := range app.PasskeyLimit.MaxAttempts + 2 {
+		a.counter++
+		if r := a.signIn(t, h, "203.0.113.40"); r.status != http.StatusOK {
+			t.Fatalf("sign-in %d: %d %s", i+1, r.status, r.message())
+		}
+	}
+
+	// Someone elsewhere with the passkey's ID and none of its key fails, and
+	// keeps its owner out of nothing.
+	stranger := &authenticator{id: a.id, user: a.user, counter: a.counter + 1}
+	stranger.key, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	for range app.PasskeyLimit.MaxAttempts + 2 {
+		_ = stranger.signIn(t, h, "198.51.100.66")
+	}
+	if r := stranger.signIn(t, h, "198.51.100.66"); r.status != http.StatusTooManyRequests {
+		t.Fatalf("the stranger past the limit: %d %s", r.status, r.message())
+	}
+
+	a.counter++
+	if r := a.signIn(t, h, "203.0.113.40"); r.status != http.StatusOK {
+		t.Fatalf("the owner, after a stranger's failures: %d %s", r.status, r.message())
+	}
+}
+
+func TestWithNoAddressKnownPasskeyFailuresAreCountedByThePasskey(t *testing.T) {
+	h := kit(t)
+	a := passkeyFor(t, someone(t), 5)
+	other := passkeyFor(t, someone(t), 5)
+	a.counter = 1
+
+	// No forwarded address: every request is the renderer's, from loopback.
+	for range app.PasskeyLimit.MaxAttempts {
+		_ = a.signIn(t, h, "")
+	}
+	if r := a.signIn(t, h, ""); r.status != http.StatusTooManyRequests {
+		t.Fatalf("past the limit: %d %s", r.status, r.message())
+	}
+
+	// Not every visitor at once: the renderer's address is everyone's.
+	other.counter = 6
+	if r := other.signIn(t, h, ""); r.status != http.StatusOK {
+		t.Fatalf("another passkey, also from loopback: %d %s", r.status, r.message())
 	}
 }
 

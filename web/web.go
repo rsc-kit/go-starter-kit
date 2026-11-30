@@ -5,6 +5,7 @@
 package web
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/rsc-kit/go-starter-kit/app"
+	"github.com/rsc-kit/go-starter-kit/auth"
 	"github.com/rsc-kit/go-starter-kit/session"
 )
 
@@ -62,7 +64,8 @@ func Routes(mux *http.ServeMux) error {
 
 type passkeys struct{ wa *webauthn.WebAuthn }
 
-// The ceremony's challenge waits in the session between the two requests.
+// The ceremony's challenge waits in the session between the two requests -
+// except a sign-in's, which a guest begins: see loginOptions.
 const ceremonyKey = "passkey.ceremony"
 
 // ceremonyTimeout is how long a challenge waits for its answer.
@@ -150,6 +153,9 @@ func (p *passkeys) register(w http.ResponseWriter, r *http.Request) {
 	answer(w, map[string]any{})
 }
 
+// loginOptions begins a sign-in. Its challenge waits in a signed cookie of
+// its own, not the session: asking for options is a GET anyone can make, and
+// each wrote a session row for a guest who had none.
 func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 	assertion, data, err := p.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
@@ -157,15 +163,54 @@ func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A guest with no session is given one for the challenge alone, and it
-	// lasts as long as the challenge does: asking for options is a GET anyone
-	// can make, and each left a month-long row behind.
-	s := session.FromRequest(r)
-	if s.New() {
-		s.ExpireAt(time.Now().Add(ceremonyTimeout))
+	raw, err := json.Marshal(data)
+	if err != nil {
+		fail(w, err)
+		return
 	}
 
-	options(w, s, data, assertion.Response)
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	http.SetCookie(w, loginCookie(payload+"."+auth.SignData(loginPurpose+payload, app.Key), int(ceremonyTimeout/time.Second)))
+	answer(w, map[string]any{"options": assertion.Response})
+}
+
+// The sign-in challenge's cookie, and what its signature is for.
+const (
+	loginCookieName = "passkey_login"
+	loginPurpose    = "passkey-login|"
+)
+
+func loginCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     loginCookieName,
+		Value:    value,
+		Path:     "/passkeys/login",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   app.Secure(),
+		SameSite: http.SameSiteStrictMode,
+	}
+}
+
+// loginCeremony is the challenge loginOptions set, signed by this app, and
+// spent: the cookie is cleared as it is read. Its expiry is the challenge's
+// own, which ValidatePasskeyLogin enforces.
+func loginCeremony(w http.ResponseWriter, r *http.Request) (*webauthn.SessionData, bool) {
+	c, err := r.Cookie(loginCookieName)
+	http.SetCookie(w, loginCookie("", -1))
+
+	var data webauthn.SessionData
+	if err == nil {
+		payload, signature, _ := strings.Cut(c.Value, ".")
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(payload)
+		if decodeErr == nil && auth.VerifySignature(loginPurpose+payload, signature, app.Key) && json.Unmarshal(raw, &data) == nil {
+			return &data, true
+		}
+	}
+
+	refuse(w, http.StatusUnprocessableEntity, "The passkey request expired. Please try again.")
+
+	return nil, false
 }
 
 // login signs in whoever holds the passkey. A passkey is both factors, so
@@ -173,15 +218,27 @@ func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
 
-	parsed, data, ok := p.assertion(w, r, s)
+	parsed, ok := credential(w, r)
 	if !ok {
 		return
 	}
 
-	// By the passkey and the address, as Laravel's: ten tries a minute with
-	// one credential from one place. The address alone was the renderer's
-	// for every visitor, and ten junk posts a minute signed nobody in.
-	if !app.PasskeyLimit.Attempt("passkey-login:" + parsed.ID + "|" + clientIP(r)).Allowed {
+	data, ok := loginCeremony(w, r)
+	if !ok {
+		return
+	}
+
+	// By the passkey and, where it is known, the address, as Laravel's: ten
+	// failed answers a minute with one credential from one place. Only an
+	// answer that failed counts - a credential's ID is no secret, and
+	// counting every post let anyone who had one hold it at its limit. The
+	// address is unknown when the renderer forwards none: every request then
+	// comes from loopback, and keying on that put every visitor under one.
+	limit := "passkey-login:" + parsed.ID
+	if addr, known := clientIP(r); known {
+		limit += "|" + addr
+	}
+	if app.PasskeyLimit.TooMany(limit) {
 		refuse(w, http.StatusTooManyRequests, "Too many attempts. Please try again in a minute.")
 		return
 	}
@@ -207,9 +264,11 @@ func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 		return app.ForWebAuthn(r.Context(), u)
 	}, *data, parsed)
 	if err != nil || cloned(credential) {
+		app.PasskeyLimit.Attempt(limit)
 		refuse(w, http.StatusUnprocessableEntity, "This passkey could not sign you in.")
 		return
 	}
+	app.PasskeyLimit.Reset(limit)
 
 	if err := found.Used(r.Context(), credential); err != nil {
 		fail(w, err)
@@ -256,7 +315,12 @@ func (p *passkeys) confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	parsed, data, ok := p.assertion(w, r, s)
+	parsed, ok := credential(w, r)
+	if !ok {
+		return
+	}
+
+	data, ok := ceremony(w, s)
 	if !ok {
 		return
 	}
@@ -291,27 +355,23 @@ func (p *passkeys) confirm(w http.ResponseWriter, r *http.Request) {
 	answer(w, map[string]string{"redirect": app.Intended(s, "/dashboard")})
 }
 
-func (p *passkeys) assertion(w http.ResponseWriter, r *http.Request, s *session.Session) (*protocol.ParsedCredentialAssertionData, *webauthn.SessionData, bool) {
+// credential is the passkey's answer the browser posted.
+func credential(w http.ResponseWriter, r *http.Request) (*protocol.ParsedCredentialAssertionData, bool) {
 	var body struct {
 		Credential json.RawMessage `json:"credential"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
 		refuse(w, http.StatusBadRequest, "The request could not be read.")
-		return nil, nil, false
-	}
-
-	data, ok := ceremony(w, s)
-	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(body.Credential)
 	if err != nil {
 		refuse(w, http.StatusUnprocessableEntity, "The passkey's answer could not be read.")
-		return nil, nil, false
+		return nil, false
 	}
 
-	return parsed, data, true
+	return parsed, true
 }
 
 // verifyEmail is the link a verification email carries. It needs the
@@ -410,13 +470,15 @@ func ceremony(w http.ResponseWriter, s *session.Session) (*webauthn.SessionData,
 	return &data, true
 }
 
-// clientIP is the visitor's address. These routes are reached through the
-// renderer, which connects from loopback and passes on X-Forwarded-For only
-// when RSC_TRUST_FORWARDED=1 says a proxy of the deployment's own wrote it -
-// so the header is believed from a loopback peer and from nobody else, who
-// could write whatever address they liked. Its first hop is the visitor, as
-// the renderer reads it for a host call.
-func clientIP(r *http.Request) string {
+// clientIP is the visitor's address, and whether it is known. These routes
+// are reached through the renderer, which connects from loopback and passes
+// on X-Forwarded-For only when RSC_TRUST_FORWARDED=1 says a proxy of the
+// deployment's own wrote it - so the header is believed from a loopback peer
+// and from nobody else, who could write whatever address they liked. Its
+// first hop is the visitor, as the renderer reads it for a host call. A
+// loopback peer with no such header is the renderer, not the visitor: the
+// address is not known.
+func clientIP(r *http.Request) (string, bool) {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		peer = r.RemoteAddr
@@ -425,11 +487,13 @@ func clientIP(r *http.Request) string {
 	if ip := net.ParseIP(peer); ip != nil && ip.IsLoopback() {
 		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
 		if forwarded := net.ParseIP(strings.TrimSpace(first)); forwarded != nil {
-			return forwarded.String()
+			return forwarded.String(), true
 		}
+
+		return peer, false
 	}
 
-	return peer
+	return peer, true
 }
 
 func answer(w http.ResponseWriter, body any) {
