@@ -66,3 +66,56 @@ jobs:
 
       - name: The UI is the Laravel kit's
         run: node scripts/sync-ui.mjs laravel-starter-kit --check
+
+  # The Laravel kit's journeys, against this kit: one suite for every backend.
+  e2e:
+    runs-on: ubuntu-latest
+
+    env:
+      APP_URL: http://localhost:3000
+      MAIL_HOST: 127.0.0.1
+      MAIL_PORT: 2525
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the Laravel kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rsc-kit/laravel-starter-kit
+          path: laravel-starter-kit
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Setup Application
+        run: npm install && npm run setup && go build -o server .
+
+      - name: Install Playwright
+        working-directory: laravel-starter-kit/e2e
+        run: npm install && npx playwright install --with-deps chromium
+
+      - name: Start the kit
+        run: |
+          PORT=8080 ./server > go.log 2>&1 &
+          PORT=3000 RSC_BACKEND=http://127.0.0.1:8080 npm start > renderer.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3000/login && break; sleep 1; done
+
+      - name: Run the suite
+        working-directory: laravel-starter-kit/e2e
+        run: npx playwright test
+
+      - name: Logs
+        if: failure()
+        run: tail -n 200 go.log renderer.log || true

@@ -199,7 +199,6 @@ func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.Put("auth.password_confirmed_at", time.Now().Unix())
 	answer(w, map[string]string{"redirect": intended(s, "/dashboard")})
 }
 

@@ -126,7 +126,8 @@ func (v *visitor) login(u *app.User, remember bool) error {
 		return err
 	}
 
-	v.session.Put("auth.password_confirmed_at", time.Now().Unix())
+	// Signing in is not confirming the password: password.confirm asks
+	// again, as Laravel's does.
 	to := v.intended("/dashboard")
 
 	if err := v.session.Save(); err != nil {
