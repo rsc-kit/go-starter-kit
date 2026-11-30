@@ -92,6 +92,14 @@ func (s *Session) Exists(key string) bool       { return Manager.Exists(s.ctx, k
 func (s *Session) Status() scs.Status           { return Manager.Status(s.ctx) }
 func (s *Session) Flash(status string)          { s.Put("status", status) }
 
+// New reports a session nothing has been kept for yet: a visitor with no
+// cookie, or one whose session is gone.
+func (s *Session) New() bool { return Manager.Token(s.ctx) == "" }
+
+// ExpireAt ends the session at a time sooner than Lifetime. Signing in
+// renews it, and it lasts as any other from then.
+func (s *Session) ExpireAt(at time.Time) { Manager.SetDeadline(s.ctx, at) }
+
 // Save writes what changed and, in a host call, puts the cookie on the
 // page's response. An action saves; a page's read uses Persist, since a
 // read batched with others has no response of its own to put a cookie on.

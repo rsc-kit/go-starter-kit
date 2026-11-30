@@ -55,6 +55,9 @@ func (l RateLimiter) store() RateLimitStore {
 type MemoryRateLimitStore struct {
 	mu      sync.Mutex
 	windows map[string]*rateWindow
+	// pruneAt is how many windows the map holds before the expired ones are
+	// looked for again.
+	pruneAt int
 }
 
 type rateWindow struct {
@@ -62,9 +65,13 @@ type rateWindow struct {
 	reset time.Time
 }
 
+// pruneFloor is how many windows a store holds before it looks for any that
+// expired.
+const pruneFloor = 10000
+
 // NewMemoryRateLimitStore is an empty store.
 func NewMemoryRateLimitStore() *MemoryRateLimitStore {
-	return &MemoryRateLimitStore{windows: map[string]*rateWindow{}}
+	return &MemoryRateLimitStore{windows: map[string]*rateWindow{}, pruneAt: pruneFloor}
 }
 
 func (m *MemoryRateLimitStore) Increment(key string, window time.Duration) (int, time.Time) {
@@ -74,13 +81,17 @@ func (m *MemoryRateLimitStore) Increment(key string, window time.Duration) (int,
 	now := time.Now()
 
 	// Expired windows go as others are counted, so the map does not grow
-	// with every address that ever tried.
-	if len(m.windows) > 10000 {
+	// with every address that ever tried. Not on every count once it is
+	// large: the scan holds the lock every limiter waits on, and a flood of
+	// made-up keys had each attempt walk all of them. The next scan waits
+	// until the map has doubled past what this one left.
+	if len(m.windows) >= max(m.pruneAt, pruneFloor) {
 		for k, w := range m.windows {
 			if now.After(w.reset) {
 				delete(m.windows, k)
 			}
 		}
+		m.pruneAt = max(pruneFloor, 2*len(m.windows))
 	}
 
 	w, ok := m.windows[key]

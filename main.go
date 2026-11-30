@@ -89,7 +89,22 @@ func main() {
 	}
 
 	log.Printf("listening on %s for %s", *addr, app.URL)
-	log.Fatal(http.ListenAndServe(*addr, mux))
+	log.Fatal(server(*addr, mux).ListenAndServe())
+}
+
+// server is what listens. A connection is given ten seconds to say what it
+// wants and two minutes to sit idle: http.ListenAndServe waits on both for as
+// long as the other end likes, and a few thousand connections that never
+// finish their headers are every file the process may open. Nothing limits
+// the answer - a batch of a page's reads is streamed as each finishes, and a
+// write timeout would cut the slow ones off.
+func server(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
 }
 
 // loadEnv sets what .env says, leaving alone what the environment already

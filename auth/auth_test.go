@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,34 @@ func TestRateLimiter(t *testing.T) {
 	l.Reset("k")
 	if !l.Attempt("k").Allowed {
 		t.Fatal("reset kept the count")
+	}
+}
+
+func TestRateLimitStoreLooksForExpiredWindowsOnlyAsItDoubles(t *testing.T) {
+	m := NewMemoryRateLimitStore()
+
+	// A flood of keys nobody will use again, all still counting.
+	for i := range pruneFloor {
+		m.Increment("live:"+strconv.Itoa(i), time.Minute)
+	}
+
+	m.Increment("one-more", time.Minute)
+	if m.pruneAt < 2*pruneFloor {
+		t.Fatalf("the next scan is at %d windows, with %d held: every count would scan", m.pruneAt, len(m.windows))
+	}
+
+	// Expired ones are still let go, at the scan after.
+	for i := range pruneFloor {
+		m.Increment("gone:"+strconv.Itoa(i), time.Nanosecond)
+	}
+	time.Sleep(time.Millisecond)
+	m.Increment("last", time.Minute)
+
+	if len(m.windows) > pruneFloor+3 {
+		t.Fatalf("%d windows held: the expired ones stayed", len(m.windows))
+	}
+	if count, _ := m.Increment("live:0", time.Minute); count != 2 {
+		t.Fatalf("a live window was dropped: count %d", count)
 	}
 }
 

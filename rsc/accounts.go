@@ -2,6 +2,7 @@ package rsc
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ type ResetForm struct {
 type PasswordForm struct {
 	Password string `json:"password" validate:"required"`
 }
+
+// sendPasswordResetLink is app.SendPasswordResetLink, where a test can watch
+// who is sent one.
+var sendPasswordResetLink = app.SendPasswordResetLink
 
 func registration(reg *rsckit.Registry) {
 	reg.HandleAction("Registration.store", func(ctx context.Context, in RegisterForm) error {
@@ -83,20 +88,28 @@ func passwords(reg *rsckit.Registry) {
 			return err
 		}
 
+		// Before anyone is looked up: six requests a minute from one place,
+		// whoever they are for.
+		if !app.ResetRequestLimit.Attempt("reset-requests:" + rsckit.ClientIP(ctx)).Allowed {
+			return rsckit.Refuse(429, "Too many attempts. Please try again in a minute.")
+		}
+
 		u, err := app.FindUserByEmail(ctx, in.Email)
 		if err != nil {
 			return err
 		}
-		if u == nil {
-			return rsckit.InvalidField("email", "We can't find a user with that email address.")
-		}
 
-		if !app.ResetLinkInterval.Attempt("reset:" + u.Key()).Allowed {
-			return rsckit.InvalidField("email", "Please wait before retrying.")
-		}
-
-		if err := app.SendPasswordResetLink(u); err != nil {
-			return err
+		// One answer, whether or not the address has an account and whether
+		// or not it was just sent a link: either refusal said which addresses
+		// are registered here. The mail goes out behind the answer for the
+		// same reason - a wait, or a mail server's failure, only for an
+		// address that exists.
+		if u != nil && app.ResetLinkInterval.Attempt("reset:"+u.Key()).Allowed {
+			go func() {
+				if err := sendPasswordResetLink(u); err != nil {
+					log.Printf("password reset: %v", err)
+				}
+			}()
 		}
 
 		return v.back(ctx, "We have emailed your password reset link.")

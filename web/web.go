@@ -17,7 +17,6 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-	rsckit "github.com/rsc-kit/go"
 
 	"github.com/rsc-kit/go-starter-kit/app"
 	"github.com/rsc-kit/go-starter-kit/session"
@@ -28,10 +27,15 @@ import (
 func Routes(mux *http.ServeMux) error {
 	u, _ := url.Parse(app.URL)
 
+	// A challenge is answered within five minutes or not at all: without a
+	// limit of its own it was good for as long as the session that held it.
+	wait := webauthn.TimeoutConfig{Enforce: true, Timeout: ceremonyTimeout, TimeoutUVD: ceremonyTimeout}
+
 	wa, err := webauthn.New(&webauthn.Config{
 		RPDisplayName: app.Name,
 		RPID:          u.Hostname(),
 		RPOrigins:     []string{app.URL},
+		Timeouts:      webauthn.TimeoutsConfig{Login: wait, Registration: wait},
 	})
 	if err != nil {
 		return err
@@ -61,18 +65,17 @@ type passkeys struct{ wa *webauthn.WebAuthn }
 // The ceremony's challenge waits in the session between the two requests.
 const ceremonyKey = "passkey.ceremony"
 
+// ceremonyTimeout is how long a challenge waits for its answer.
+const ceremonyTimeout = 5 * time.Minute
+
+// passwordTimeout is how long a confirmed password stands: three hours, as
+// the pages' password.confirm guard has it.
+const passwordTimeout = 3 * time.Hour
+
 func (p *passkeys) registerOptions(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
-	u, ok := signedIn(w, r, s)
+	u, ok := confirmed(w, r, s)
 	if !ok {
-		return
-	}
-
-	// A passkey is a way in that outlives the password: whoever adds one
-	// gave the password in the last three hours, as the page that offers
-	// it asks. The page is not the only thing that can post here.
-	if at := s.GetInt64("auth.password_confirmed_at"); at <= 0 || time.Since(time.Unix(at, 0)) >= 3*time.Hour {
-		refuse(w, http.StatusForbidden, "Confirm your password to add a passkey.")
 		return
 	}
 
@@ -96,7 +99,7 @@ func (p *passkeys) registerOptions(w http.ResponseWriter, r *http.Request) {
 
 func (p *passkeys) register(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
-	u, ok := signedIn(w, r, s)
+	u, ok := confirmed(w, r, s)
 	if !ok {
 		return
 	}
@@ -154,7 +157,15 @@ func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	options(w, session.FromRequest(r), data, assertion.Response)
+	// A guest with no session is given one for the challenge alone, and it
+	// lasts as long as the challenge does: asking for options is a GET anyone
+	// can make, and each left a month-long row behind.
+	s := session.FromRequest(r)
+	if s.New() {
+		s.ExpireAt(time.Now().Add(ceremonyTimeout))
+	}
+
+	options(w, s, data, assertion.Response)
 }
 
 // login signs in whoever holds the passkey. A passkey is both factors, so
@@ -162,18 +173,16 @@ func (p *passkeys) loginOptions(w http.ResponseWriter, r *http.Request) {
 func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
 
-	// Only by an address that is somebody's. Through the renderer every
-	// visitor arrives from loopback with no forwarded address, and one
-	// bucket for all of them let ten junk posts a minute sign nobody in.
-	// What is being limited is work, not guesses: an assertion is a
-	// signature over this session's challenge.
-	if ip := clientIP(r); !shared(ip) && !app.PasskeyLimit.Attempt("passkey-login:"+ip).Allowed {
-		refuse(w, http.StatusTooManyRequests, "Too many attempts. Please try again in a minute.")
+	parsed, data, ok := p.assertion(w, r, s)
+	if !ok {
 		return
 	}
 
-	parsed, data, ok := p.assertion(w, r, s)
-	if !ok {
+	// By the passkey and the address, as Laravel's: ten tries a minute with
+	// one credential from one place. The address alone was the renderer's
+	// for every visitor, and ten junk posts a minute signed nobody in.
+	if !app.PasskeyLimit.Attempt("passkey-login:" + parsed.ID + "|" + clientIP(r)).Allowed {
+		refuse(w, http.StatusTooManyRequests, "Too many attempts. Please try again in a minute.")
 		return
 	}
 
@@ -197,7 +206,7 @@ func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 
 		return app.ForWebAuthn(r.Context(), u)
 	}, *data, parsed)
-	if err != nil {
+	if err != nil || cloned(credential) {
 		refuse(w, http.StatusUnprocessableEntity, "This passkey could not sign you in.")
 		return
 	}
@@ -259,13 +268,23 @@ func (p *passkeys) confirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	credential, err := p.wa.ValidateLogin(wu, *data, parsed)
-	if err != nil {
+	if err != nil || cloned(credential) {
 		refuse(w, http.StatusUnprocessableEntity, "This passkey could not confirm it is you.")
 		return
 	}
 
-	if passkey, err := app.FindPasskey(r.Context(), credential.ID); err == nil && passkey != nil {
-		_ = passkey.Used(r.Context(), credential)
+	// The counter it moved to is kept before the answer counts: one that
+	// could not be written would let the same answer's counter pass again.
+	passkey, err := app.FindPasskey(r.Context(), credential.ID)
+	if err == nil && passkey == nil {
+		err = errors.New("the passkey that confirmed is gone")
+	}
+	if err == nil {
+		err = passkey.Used(r.Context(), credential)
+	}
+	if err != nil {
+		fail(w, err)
+		return
 	}
 
 	s.Put("auth.password_confirmed_at", time.Now().Unix())
@@ -344,6 +363,30 @@ func signedIn(w http.ResponseWriter, r *http.Request, s *session.Session) (*app.
 	return u, true
 }
 
+// confirmed is signedIn, with the password given in the last three hours. A
+// passkey is a way in that outlives the password, and the page that offers
+// one asks for this - but the page is not the only thing that can post here.
+func confirmed(w http.ResponseWriter, r *http.Request, s *session.Session) (*app.User, bool) {
+	u, ok := signedIn(w, r, s)
+	if !ok {
+		return nil, false
+	}
+
+	if at := s.GetInt64("auth.password_confirmed_at"); at <= 0 || time.Since(time.Unix(at, 0)) >= passwordTimeout {
+		refuse(w, http.StatusForbidden, "Confirm your password to add a passkey.")
+		return nil, false
+	}
+
+	return u, true
+}
+
+// cloned reports an authenticator whose counter did not move forward: two
+// copies of one passkey are answering, and neither is let in on it. The
+// counter kept is left where it was, so the copy that is ahead still works.
+func cloned(credential *webauthn.Credential) bool {
+	return credential != nil && credential.Authenticator.CloneWarning
+}
+
 func options(w http.ResponseWriter, s *session.Session, data *webauthn.SessionData, opts any) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -375,27 +418,26 @@ func intended(s *session.Session, fallback string) string {
 	return fallback
 }
 
-// clientIP is the visitor's address: the renderer's X-Forwarded-For when it
-// forwarded the request, the connection's otherwise.
+// clientIP is the visitor's address. These routes are reached through the
+// renderer, which connects from loopback and passes on X-Forwarded-For only
+// when RSC_TRUST_FORWARDED=1 says a proxy of the deployment's own wrote it -
+// so the header is believed from a loopback peer and from nobody else, who
+// could write whatever address they liked. Its first hop is the visitor, as
+// the renderer reads it for a host call.
 func clientIP(r *http.Request) string {
-	if ip := rsckit.ClientIP(r.Context()); ip != "" {
-		return ip
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
 	}
 
-	host := r.RemoteAddr
-	if i := strings.LastIndexByte(host, ':'); i > 0 {
-		host = host[:i]
+	if ip := net.ParseIP(peer); ip != nil && ip.IsLoopback() {
+		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
+		if forwarded := net.ParseIP(strings.TrimSpace(first)); forwarded != nil {
+			return forwarded.String()
+		}
 	}
 
-	return host
-}
-
-// shared reports whether an address is the renderer's own rather than a
-// visitor's: loopback, or none at all.
-func shared(address string) bool {
-	ip := net.ParseIP(strings.Trim(address, "[]"))
-
-	return ip == nil || ip.IsLoopback()
+	return peer
 }
 
 func answer(w http.ResponseWriter, body any) {

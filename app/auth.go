@@ -62,6 +62,7 @@ var (
 	PasskeyLimit      = auth.RateLimiter{MaxAttempts: 10, Window: time.Minute}
 	SensitiveLimit    = auth.RateLimiter{MaxAttempts: 6, Window: time.Minute}
 	ResetLinkInterval = auth.RateLimiter{MaxAttempts: 1, Window: time.Minute}
+	ResetRequestLimit = auth.RateLimiter{MaxAttempts: 6, Window: time.Minute}
 )
 
 // PasswordResets signs the token in a reset link: good for an hour, and only
