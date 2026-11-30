@@ -88,7 +88,7 @@ func settings(reg *rsckit.Registry) {
 	})
 
 	reg.HandleAction("Settings.Password.update", func(ctx context.Context, in PasswordUpdateForm) (string, error) {
-		_, u, err := verifiedUser(ctx)
+		v, u, err := verifiedUser(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -107,6 +107,12 @@ func settings(reg *rsckit.Registry) {
 		}
 
 		if err := u.SetPassword(ctx, in.Password); err != nil {
+			return "", err
+		}
+
+		// This session stays; every other one of theirs is a guest's now.
+		app.Stamp(v.session, u)
+		if err := v.session.Save(); err != nil {
 			return "", err
 		}
 

@@ -48,7 +48,7 @@ func begin(ctx context.Context) (*visitor, error) {
 // user is who is signed in, nil for a guest.
 func (v *visitor) user() (*app.User, error) {
 	u, ok, err := v.auth.User()
-	if !ok {
+	if !ok || !app.Current(v.session, u) {
 		return nil, err
 	}
 
@@ -125,6 +125,7 @@ func (v *visitor) login(u *app.User, remember bool) error {
 	if err := v.auth.Login(u, auth.LoginOptions{Remember: remember}); err != nil {
 		return err
 	}
+	app.Stamp(v.session, u)
 
 	// Signing in is not confirming the password: password.confirm asks
 	// again, as Laravel's does.

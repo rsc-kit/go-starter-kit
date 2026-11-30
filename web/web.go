@@ -212,6 +212,7 @@ func (p *passkeys) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	app.Stamp(s, u)
 
 	answer(w, map[string]string{"redirect": intended(s, "/dashboard")})
 }
@@ -299,6 +300,9 @@ func (p *passkeys) assertion(w http.ResponseWriter, r *http.Request, s *session.
 func verifyEmail(w http.ResponseWriter, r *http.Request) {
 	s := session.FromRequest(r)
 	u, _, err := app.Auth.For(r.Context(), s).User()
+	if u != nil && !app.Current(s, u) {
+		u = nil
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -330,6 +334,7 @@ func signedIn(w http.ResponseWriter, r *http.Request, s *session.Session) (*app.
 		fail(w, err)
 		return nil, false
 	}
+	ok = ok && app.Current(s, u)
 
 	if !ok {
 		refuse(w, http.StatusUnauthorized, "Unauthenticated.")

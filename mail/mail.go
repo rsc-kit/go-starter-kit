@@ -5,11 +5,15 @@ package mail
 
 import (
 	"cmp"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/smtp"
 	"os"
 	"strings"
+	"time"
 )
 
 // Message is one plain-text email.
@@ -44,9 +48,68 @@ func Send(m Message) error {
 		m.Body,
 	}, "\r\n")
 
-	if err := smtp.SendMail(addr, auth, from, []string{m.To}, []byte(body)); err != nil {
+	if err := deliver(addr, host, auth, from, m.To, []byte(body)); err != nil {
 		return fmt.Errorf("mail to %s: %w", m.To, err)
 	}
 
 	return nil
+}
+
+// timeout is how long one message may take, connecting included. The form
+// that asked for the mail is waiting on it, and smtp.SendMail waits on a
+// server that stopped answering for as long as the server likes.
+const timeout = 15 * time.Second
+
+// deliver is smtp.SendMail with a deadline.
+func deliver(addr, host string, auth smtp.Auth, from, to string, body []byte) error {
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("the server does not take a username and password")
+		}
+		if err := c.Auth(auth); err != nil {
+			return err
+		}
+	}
+
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(body); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+
+	return c.Quit()
 }

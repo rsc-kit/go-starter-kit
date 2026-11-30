@@ -32,6 +32,28 @@ var Auth = auth.New(auth.Config[*User]{
 	PasswordHash: func(u *User) string { return u.password },
 })
 
+// A session remembers the password it was signed in under, and is a guest's
+// once the user's is another: changing or resetting a password signs every
+// other session out, as Laravel's AuthenticateSession does. The one that made
+// the change is stamped again and stays.
+
+// passwordStamp is the session key the fingerprint is kept under.
+const passwordStamp = "auth.password"
+
+// Stamped is the part of a session the stamp needs.
+type Stamped interface {
+	GetString(key string) string
+	Put(key string, value any)
+}
+
+// Stamp records u's present password on the session.
+func Stamp(s Stamped, u *User) { s.Put(passwordStamp, u.Fingerprint()) }
+
+// Current says whether the session was signed in under u's present password.
+func Current(s Stamped, u *User) bool {
+	return auth.TimingSafeEqual(s.GetString(passwordStamp), u.Fingerprint())
+}
+
 // Limits on what can be tried: the same as Fortify's, so the Laravel kit and
 // this one turn a visitor away at the same point.
 var (
