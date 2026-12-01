@@ -1,6 +1,8 @@
 package rsc
 
 import (
+	"fmt"
+
 	"context"
 
 	rsckit "github.com/rsc-kit/go"
@@ -51,6 +53,6 @@ func shared(reg *rsckit.Registry) {
 
 	// Takes no ctx, so the build stores it.
 	reg.Handle("Shared.auth", func() AuthSettings {
-		return AuthSettings{CanResetPassword: true, CanRegister: true, PasswordRules: "minlength: 8;"}
+		return AuthSettings{CanResetPassword: true, CanRegister: true, PasswordRules: fmt.Sprintf("minlength: %d;", app.PasswordMin())}
 	})
 }

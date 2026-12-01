@@ -23,6 +23,8 @@ var (
 	// Key is APP_KEY: what two-factor secrets are encrypted and links signed
 	// with.
 	Key []byte
+	// Env is APP_ENV, as Laravel reads it: unset is production.
+	Env = "production"
 	// DB is the database every query here uses.
 	DB *sql.DB
 )
@@ -32,6 +34,7 @@ func Configure(db *sql.DB) error {
 	DB = db
 	Name = cmp.Or(os.Getenv("APP_NAME"), Name)
 	URL = strings.TrimRight(cmp.Or(os.Getenv("APP_URL"), URL), "/")
+	Env = cmp.Or(os.Getenv("APP_ENV"), "production")
 
 	if _, err := url.Parse(URL); err != nil {
 		return errors.New("APP_URL is not a url")
@@ -60,4 +63,15 @@ func NewKey() string {
 // then require.
 func Secure() bool {
 	return strings.HasPrefix(URL, "https://")
+}
+
+// PasswordMin is the shortest password accepted: 12 in production, 8
+// elsewhere - the Laravel kit's Password::defaults() length, without its
+// complexity rules, which NIST 800-63B advises against.
+func PasswordMin() int {
+	if Env == "production" {
+		return 12
+	}
+
+	return 8
 }

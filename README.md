@@ -54,6 +54,10 @@ npm start
 Both read `.env`. Set `APP_URL` to the address visitors use, since links and
 passkeys are bound to it, and keep `RSC_BACKEND` pointing at the Go server.
 
+`APP_ENV` is `production` unless set: a password is then at least 12
+characters, as the Laravel kit's are in production; `local`, as `.env.example`
+has it, accepts 8.
+
 ## License
 
 MIT.

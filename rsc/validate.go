@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 	rsckit "github.com/rsc-kit/go"
+
+	"github.com/rsc-kit/go-starter-kit/app"
 )
 
 // validate checks a form's struct by its validate tags - the same tags
@@ -16,6 +19,11 @@ import (
 var validate = func() *validator.Validate {
 	v := validator.New(validator.WithRequiredStructEnabled())
 	v.RegisterTagNameFunc(jsonName)
+	// min=8 beside it is what the browser checks; this is the server's
+	// app.PasswordMin, read at check time: 12 in production.
+	_ = v.RegisterValidation("password", func(fl validator.FieldLevel) bool {
+		return utf8.RuneCountInString(fl.Field().String()) >= app.PasswordMin()
+	})
 
 	return v
 }()
@@ -71,6 +79,8 @@ func message(field, rule, param string, kind reflect.Kind) string {
 		return fmt.Sprintf("The %s field must be a valid email address.", attr)
 	case "lowercase":
 		return fmt.Sprintf("The %s field must be lowercase.", attr)
+	case "password":
+		return fmt.Sprintf("The %s field must be at least %d characters.", attr, app.PasswordMin())
 	case "min":
 		if kind == reflect.String {
 			return fmt.Sprintf("The %s field must be at least %s characters.", attr, param)

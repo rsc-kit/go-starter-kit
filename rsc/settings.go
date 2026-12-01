@@ -18,7 +18,7 @@ type ProfileForm struct {
 // PasswordUpdateForm changes the password from the security settings page.
 type PasswordUpdateForm struct {
 	CurrentPassword      string `json:"current_password" validate:"required"`
-	Password             string `json:"password" validate:"required,min=8"`
+	Password             string `json:"password" validate:"required,min=8,password"`
 	PasswordConfirmation string `json:"password_confirmation"`
 }
 
