@@ -8,7 +8,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/uuid v1.6.0
-	github.com/rsc-kit/go v0.25.0
+	github.com/rsc-kit/go v0.26.0
 	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.63.0
 	rsc.io/qr v0.2.0
