@@ -29,8 +29,13 @@ jobs:
         with:
           node-version: '22'
 
+      # A function that panics while the build calls it is recovered and
+      # logged, and the build goes on - so it fails here instead.
       - name: Setup Application
-        run: npm ci && npm run setup
+        run: |
+          npm ci
+          npm run setup 2>&1 | tee setup.log
+          ! grep -q 'panicked' setup.log
 
       - name: Go
         run: |
