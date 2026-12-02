@@ -25,7 +25,7 @@ renderer. Go listens on `127.0.0.1:8080` behind it and is restarted when a
 reset links, are written to the dev server's output.
 
 Cloned rather than created, run `npm install && npm run setup` first: it
-writes `.env` with fresh secrets and builds the app.
+writes `.env` with fresh secrets and downloads the Go modules.
 
 The guide is at
 [docs.rsc-kit.dev/hosts/go/starter-kit](https://docs.rsc-kit.dev/hosts/go/starter-kit/).

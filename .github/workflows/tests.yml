@@ -33,9 +33,11 @@ jobs:
       # logged, and the build goes on - so it fails here instead.
       - name: Setup Application
         run: |
+          set -o pipefail
           npm ci
-          npm run setup 2>&1 | tee setup.log
-          ! grep -q 'panicked' setup.log
+          npm run setup
+          npm run build 2>&1 | tee build.log
+          ! grep -q 'panicked' build.log
 
       - name: Go
         run: |
@@ -106,7 +108,7 @@ jobs:
           node-version: '24'
 
       - name: Setup Application
-        run: npm ci && npm run setup && go build -o server .
+        run: npm ci && npm run setup && npm run build && go build -o server .
 
       - name: Install Playwright
         working-directory: laravel-starter-kit/e2e

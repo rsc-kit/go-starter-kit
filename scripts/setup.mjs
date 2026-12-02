@@ -21,5 +21,6 @@ writeFileSync('.env', env);
 
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' });
 
+// No build: `npm run dev` writes the server-action stubs and rsc-host.json
+// as it starts, and `npm run build` is for when the app is deployed.
 run('go', ['mod', 'download']);
-run('npm', ['run', 'build']);
