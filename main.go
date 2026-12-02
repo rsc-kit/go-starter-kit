@@ -44,15 +44,9 @@ func main() {
 	reg.BuildCalls("-calls")
 	rsc.Register(reg)
 
-	// Before -manifest: the build adds -calls to the manifest command.
-	if *calls {
-		if err := reg.ServeCalls(os.Stdin, os.Stdout); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-
-	if *manifest != "" {
+	// The build adds -calls to the manifest command: then it is the calls,
+	// answered below once the app is set up.
+	if *manifest != "" && !*calls {
 		if err := reg.WriteManifest(*manifest); err != nil {
 			log.Fatal(err)
 		}
@@ -68,6 +62,18 @@ func main() {
 		log.Fatal(err)
 	}
 	session.Configure(db, app.Secure())
+
+	// The build's calls are answered by the app as it runs: with its database
+	// and its sessions. Before this, they were answered before either was
+	// set up, and every function that looked for a visitor panicked on a nil
+	// session manager - the page was still taken as per visitor, since the
+	// cookie had been asked for first, but every build printed the stack.
+	if *calls {
+		if err := reg.ServeCalls(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	go func() {
 		for range time.Tick(time.Hour) {
