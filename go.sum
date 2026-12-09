@@ -44,6 +44,8 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rsc-kit/go v0.26.0 h1:62zgmXYKsl2+DQ5q7zHPwo+3uXq/8/b0BNCY9GOQS6k=
 github.com/rsc-kit/go v0.26.0/go.mod h1:54RVxufIdgRy6wBfhW7zUqqmcsiCAP6PGD510W3fLdc=
+github.com/rsc-kit/go v0.27.0 h1:Ov3xlg+p6wmQ0kH2V5ZS7vM4X1jqxoKg3pxwtyb7OW4=
+github.com/rsc-kit/go v0.27.0/go.mod h1:54RVxufIdgRy6wBfhW7zUqqmcsiCAP6PGD510W3fLdc=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tinylib/msgp v1.6.4 h1:mOwYbyYDLPj35mkA2BjjYejgJk9BuHxDdvRnb6v2ZcQ=

@@ -73,7 +73,7 @@ func registration(reg *rsckit.Registry) {
 		}
 
 		return v.login(u, false)
-	})
+	}, rsckit.Guarded(isGuest))
 	browserChecks(reg, "Registration.store", RegisterForm{})
 }
 
@@ -113,7 +113,7 @@ func passwords(reg *rsckit.Registry) {
 		}
 
 		return v.back(ctx, "We have emailed your password reset link.")
-	})
+	}, rsckit.Guarded(isGuest))
 
 	reg.HandleAction("Password.reset", func(ctx context.Context, in ResetForm) error {
 		v, err := guest(ctx)
@@ -143,7 +143,7 @@ func passwords(reg *rsckit.Registry) {
 		}
 
 		return rsckit.Redirect("/login")
-	})
+	}, rsckit.Guarded(isGuest))
 
 	reg.HandleAction("Password.confirm", func(ctx context.Context, in PasswordForm) error {
 		v, u, err := signedIn(ctx)
@@ -171,7 +171,7 @@ func passwords(reg *rsckit.Registry) {
 		}
 
 		return rsckit.Redirect(to)
-	})
+	}, rsckit.Guarded(isSignedIn))
 }
 
 func verification(reg *rsckit.Registry) {
@@ -194,5 +194,5 @@ func verification(reg *rsckit.Registry) {
 		}
 
 		return v.back(ctx, "verification-link-sent")
-	})
+	}, rsckit.Guarded(isSignedIn))
 }

@@ -73,6 +73,33 @@ func signedIn(ctx context.Context) (*visitor, *app.User, error) {
 	return v, u, nil
 }
 
+// The standings the actions are registered with, as the Laravel kit's
+// #[Middleware] attributes: each runs before the action's fields are bound,
+// and its refusal is the action's answer. The action reads the visitor again
+// for its user; the guard is what makes a stranger's call stop here.
+var (
+	isGuest = func(ctx context.Context) error {
+		_, err := guest(ctx)
+
+		return err
+	}
+	isSignedIn = func(ctx context.Context) error {
+		_, _, err := signedIn(ctx)
+
+		return err
+	}
+	isVerified = func(ctx context.Context) error {
+		_, _, err := verifiedUser(ctx)
+
+		return err
+	}
+	hasConfirmedPassword = func(ctx context.Context) error {
+		_, _, err := confirmedUser(ctx)
+
+		return err
+	}
+)
+
 // passwordTimeout is how long a confirmed password lets the visitor into
 // settings that ask for it again: three hours, as Laravel's.
 const passwordTimeout = 3 * time.Hour

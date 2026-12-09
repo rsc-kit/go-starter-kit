@@ -53,7 +53,7 @@ func twoFactor(reg *rsckit.Registry) {
 		rsckit.Revalidate(ctx, "page")
 
 		return nil
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	reg.HandleAction("TwoFactor.confirm", func(ctx context.Context, in CodeForm) error {
 		_, u, err := confirmedUser(ctx)
@@ -76,7 +76,7 @@ func twoFactor(reg *rsckit.Registry) {
 		rsckit.Revalidate(ctx, "page")
 
 		return nil
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	reg.HandleAction("TwoFactor.disable", func(ctx context.Context) error {
 		_, u, err := confirmedUser(ctx)
@@ -91,7 +91,7 @@ func twoFactor(reg *rsckit.Registry) {
 		rsckit.Revalidate(ctx, "page")
 
 		return nil
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	// Nothing before two-factor authentication is enabled.
 	reg.HandleAction("TwoFactor.qrCode", func(ctx context.Context) (*QRCode, error) {
@@ -108,7 +108,7 @@ func twoFactor(reg *rsckit.Registry) {
 		svg, err := app.QRCodeSVG(uri)
 
 		return &QRCode{SVG: svg, URL: uri}, err
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	reg.HandleAction("TwoFactor.secretKey", func(ctx context.Context) (*SecretKey, error) {
 		_, u, err := confirmedUser(ctx)
@@ -119,7 +119,7 @@ func twoFactor(reg *rsckit.Registry) {
 		secret, err := u.TwoFactorSecret()
 
 		return &SecretKey{SecretKey: secret}, err
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	reg.HandleAction("TwoFactor.recoveryCodes", func(ctx context.Context) ([]string, error) {
 		_, u, err := confirmedUser(ctx)
@@ -128,7 +128,7 @@ func twoFactor(reg *rsckit.Registry) {
 		}
 
 		return u.RecoveryCodes()
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 
 	reg.HandleAction("TwoFactor.regenerateRecoveryCodes", func(ctx context.Context) error {
 		_, u, err := confirmedUser(ctx)
@@ -137,7 +137,7 @@ func twoFactor(reg *rsckit.Registry) {
 		}
 
 		return u.RegenerateRecoveryCodes(ctx)
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 }
 
 func passkeys(reg *rsckit.Registry) {
@@ -162,5 +162,5 @@ func passkeys(reg *rsckit.Registry) {
 		rsckit.Revalidate(ctx, "page")
 
 		return nil
-	})
+	}, rsckit.Guarded(hasConfirmedPassword))
 }

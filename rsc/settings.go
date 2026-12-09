@@ -53,7 +53,7 @@ func settings(reg *rsckit.Registry) {
 		rsckit.Revalidate(ctx, "user-menu", "page")
 
 		return "Profile updated.", nil
-	})
+	}, rsckit.Guarded(isSignedIn))
 	browserChecks(reg, "Settings.Profile.update", ProfileForm{})
 
 	reg.HandleAction("Settings.Profile.destroy", func(ctx context.Context, in PasswordForm) error {
@@ -85,7 +85,7 @@ func settings(reg *rsckit.Registry) {
 		}
 
 		return rsckit.Redirect("/")
-	})
+	}, rsckit.Guarded(isVerified))
 
 	reg.HandleAction("Settings.Password.update", func(ctx context.Context, in PasswordUpdateForm) (string, error) {
 		v, u, err := verifiedUser(ctx)
@@ -117,7 +117,7 @@ func settings(reg *rsckit.Registry) {
 		}
 
 		return "Password updated.", nil
-	})
+	}, rsckit.Guarded(isVerified))
 }
 
 // verifiedUser is signedIn for an action that, like its page, wants a

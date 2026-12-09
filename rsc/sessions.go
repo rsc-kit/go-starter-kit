@@ -78,7 +78,7 @@ func sessions(reg *rsckit.Registry) {
 		}
 
 		return v.login(u, in.Remember != "")
-	})
+	}, rsckit.Guarded(isGuest))
 
 	reg.HandleAction("Session.destroy", func(ctx context.Context) error {
 		v, err := begin(ctx)
@@ -94,7 +94,7 @@ func sessions(reg *rsckit.Registry) {
 		}
 
 		return rsckit.Redirect("/")
-	})
+	}, rsckit.Guarded(isSignedIn))
 
 	reg.HandleAction("TwoFactorChallenge.store", func(ctx context.Context, in TwoFactorChallengeForm) error {
 		v, err := guest(ctx)
@@ -144,7 +144,7 @@ func sessions(reg *rsckit.Registry) {
 		app.TwoFactorLimit.Reset("two-factor:" + u.Key())
 
 		return v.login(u, remember)
-	})
+	}, rsckit.Guarded(isGuest))
 }
 
 // guest is the visitor, or a redirect for someone already signed in - an
