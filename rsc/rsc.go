@@ -36,7 +36,16 @@ type visitor struct {
 	auth    *auth.Instance[*app.User]
 }
 
+// visitorKey is where a guard leaves the visitor it loaded, for the action.
+type visitorKey struct{}
+
+// begin is the visitor: the one an action's guard already loaded, or a fresh
+// load of their session.
 func begin(ctx context.Context) (*visitor, error) {
+	if v, ok := ctx.Value(visitorKey{}).(*visitor); ok {
+		return v, nil
+	}
+
 	s, err := session.FromCall(ctx)
 	if err != nil {
 		return nil, err
@@ -75,30 +84,40 @@ func signedIn(ctx context.Context) (*visitor, *app.User, error) {
 
 // The standings the actions are registered with, as the Laravel kit's
 // #[Middleware] attributes: each runs before the action's fields are bound,
-// and its refusal is the action's answer. The action reads the visitor again
-// for its user; the guard is what makes a stranger's call stop here.
+// and its refusal is the action's answer. A guard that lets the call through
+// hands the action the visitor it loaded, so the action's signedIn(ctx) is
+// the same session and the same user, not a second load of either.
 var (
-	isGuest = func(ctx context.Context) error {
-		_, err := guest(ctx)
+	isGuest = func(ctx context.Context) (context.Context, error) {
+		v, err := guest(ctx)
 
-		return err
+		return pass(ctx, v, err)
 	}
-	isSignedIn = func(ctx context.Context) error {
-		_, _, err := signedIn(ctx)
+	isSignedIn = func(ctx context.Context) (context.Context, error) {
+		v, _, err := signedIn(ctx)
 
-		return err
+		return pass(ctx, v, err)
 	}
-	isVerified = func(ctx context.Context) error {
-		_, _, err := verifiedUser(ctx)
+	isVerified = func(ctx context.Context) (context.Context, error) {
+		v, _, err := verifiedUser(ctx)
 
-		return err
+		return pass(ctx, v, err)
 	}
-	hasConfirmedPassword = func(ctx context.Context) error {
-		_, _, err := confirmedUser(ctx)
+	hasConfirmedPassword = func(ctx context.Context) (context.Context, error) {
+		v, _, err := confirmedUser(ctx)
 
-		return err
+		return pass(ctx, v, err)
 	}
 )
+
+// pass is a guard's answer: the refusal, or the context carrying the visitor.
+func pass(ctx context.Context, v *visitor, err error) (context.Context, error) {
+	if err != nil {
+		return ctx, err
+	}
+
+	return context.WithValue(ctx, visitorKey{}, v), nil
+}
 
 // passwordTimeout is how long a confirmed password lets the visitor into
 // settings that ask for it again: three hours, as Laravel's.
